@@ -127,8 +127,16 @@ mod tests {
 
     #[test]
     fn kinds_are_matched_literally() {
-        assert!(Pattern::<Resource>::new("ab:**").unwrap().is_match("ab::de"));
-        assert!(!Pattern::<Resource>::new("**:**").unwrap().is_match("ab::de"));
+        assert!(
+            Pattern::<Resource>::new("ab:**")
+                .unwrap()
+                .is_match("ab::de")
+        );
+        assert!(
+            !Pattern::<Resource>::new("**:**")
+                .unwrap()
+                .is_match("ab::de")
+        );
     }
 
     #[test]

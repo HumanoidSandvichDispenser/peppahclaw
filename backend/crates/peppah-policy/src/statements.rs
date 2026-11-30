@@ -1,8 +1,19 @@
 use crate::patterns::{self, Action, Pattern, Principal, Resource};
 
+#[derive(Debug, PartialEq, Eq)]
 pub enum Effect {
     Allow,
     Deny,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Decision {
+    Allow,
+    /// Denied due to policy. If [`is_implicit`] is true, then it was an
+    /// implicit deny (due to no matching allow statement), and thus can be elevated.
+    Deny {
+        is_implicit: bool,
+    },
 }
 
 pub struct Statement {
@@ -69,6 +80,49 @@ impl Request {
     }
 }
 
+pub struct Boundary {
+    pub at: String,
+    pub statements: Vec<Statement>,
+}
+
+pub struct Scope {
+    /// Statements that deny (from any level of the policy tree).
+    pub denies: Vec<Statement>,
+    /// Statements that allow (from this level of the policy tree).
+    pub allows: Vec<Statement>,
+    /// Boundaries that apply to this scope.
+    pub boundaries: Vec<Boundary>,
+}
+
+/// Evaluates the given request against the given scope, returning a decision.
+pub fn evaluate(request: &Request, scope: &Scope) -> Decision {
+    if scope
+        .denies
+        .iter()
+        .any(|s| s.matches(request) && s.effect == Effect::Deny)
+    {
+        // explicit deny takes precedence over allow
+        Decision::Deny { is_implicit: false }
+    } else if scope.boundaries.iter().any(|b| {
+        b.statements
+            .iter()
+            .any(|s| s.matches(request) && s.effect == Effect::Deny)
+    }) {
+        // explicit deny in a boundary takes precedence over allow
+        Decision::Deny { is_implicit: false }
+    } else if scope
+        .allows
+        .iter()
+        .any(|s| s.matches(request) && s.effect == Effect::Allow)
+    {
+        // allow if no explicit deny and at least one allow matches
+        Decision::Allow
+    } else {
+        // no matching statements = implicit deny
+        Decision::Deny { is_implicit: true }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -78,7 +132,12 @@ mod tests {
     }
 
     fn allow(actions: &[&str], resources: &[&str], principals: &[&str]) -> Statement {
-        Statement::new(Effect::Allow, pats(actions), pats(resources), pats(principals))
+        Statement::new(
+            Effect::Allow,
+            pats(actions),
+            pats(resources),
+            pats(principals),
+        )
     }
 
     fn req(principal: &str, action: &str, resource: &str) -> Request {
@@ -133,7 +192,129 @@ mod tests {
 
     #[test]
     fn any_one_of_a_fields_patterns_is_enough() {
-        let s = allow(&["fs:write", "fs:read"], &["fs:/etc/**", "fs:/home/me/**"], &[]);
+        let s = allow(
+            &["fs:write", "fs:read"],
+            &["fs:/etc/**", "fs:/home/me/**"],
+            &[],
+        );
         assert!(s.matches(&req("session:abc", "fs:read", "fs:/home/me/notes.txt")));
+    }
+
+    #[test]
+    fn evaluate_returns_deny_if_any_deny_statement_matches() {
+        let scope = Scope {
+            denies: vec![Statement::new(
+                Effect::Deny,
+                pats(&["fs:read"]),
+                pats(&["fs:/home/me/notes.txt"]),
+                pats(&[]),
+            )],
+            allows: vec![Statement::new(
+                Effect::Allow,
+                pats(&["fs:read"]),
+                pats(&["fs:/home/me/notes.txt"]),
+                pats(&[]),
+            )],
+            boundaries: vec![],
+        };
+        let request = req("session:abc", "fs:read", "fs:/home/me/notes.txt");
+        assert_eq!(
+            evaluate(&request, &scope),
+            Decision::Deny { is_implicit: false }
+        );
+    }
+
+    #[test]
+    fn evaluate_returns_allow_if_no_deny_and_at_least_one_allow_matches() {
+        let scope = Scope {
+            denies: vec![],
+            allows: vec![Statement::new(
+                Effect::Allow,
+                pats(&["fs:read"]),
+                pats(&["fs:/home/me/notes.txt"]),
+                pats(&[]),
+            )],
+            boundaries: vec![],
+        };
+
+        let request = req("session:abc", "fs:read", "fs:/home/me/notes.txt");
+
+        assert_eq!(evaluate(&request, &scope), Decision::Allow);
+    }
+
+    #[test]
+    fn evaluate_returns_implicit_deny_if_no_matching_statements() {
+        let scope = Scope {
+            denies: vec![],
+            allows: vec![Statement::new(
+                Effect::Allow,
+                pats(&["fs:read"]),
+                pats(&["fs:/home/me/notes.txt"]),
+                pats(&[]),
+            )],
+            boundaries: vec![],
+        };
+
+        let request = req("session:abc", "fs:write", "fs:/home/me/notes.txt");
+
+        assert_eq!(
+            evaluate(&request, &scope),
+            Decision::Deny { is_implicit: true }
+        );
+    }
+
+    #[test]
+    fn evaluate_returns_explicit_deny_if_boundary_deny_matches() {
+        let scope = Scope {
+            denies: vec![],
+            allows: vec![Statement::new(
+                Effect::Allow,
+                pats(&["fs:read"]),
+                pats(&["fs:/home/me/notes.txt"]),
+                pats(&[]),
+            )],
+            boundaries: vec![Boundary {
+                at: "somewhere".to_string(),
+                statements: vec![Statement::new(
+                    Effect::Deny,
+                    pats(&["fs:read"]),
+                    pats(&["fs:/home/me/notes.txt"]),
+                    pats(&[]),
+                )],
+            }],
+        };
+
+        let request = req("session:abc", "fs:read", "fs:/home/me/notes.txt");
+
+        assert_eq!(
+            evaluate(&request, &scope),
+            Decision::Deny { is_implicit: false }
+        );
+    }
+
+    #[test]
+    fn evaluate_returns_implicit_deny_if_boundary_deny_does_not_match() {
+        let scope = Scope {
+            denies: vec![],
+            allows: vec![Statement::new(
+                Effect::Allow,
+                pats(&["fs:read"]),
+                pats(&["fs:/home/me/notes.txt"]),
+                pats(&[]),
+            )],
+            boundaries: vec![Boundary {
+                at: "somewhere".to_string(),
+                statements: vec![Statement::new(
+                    Effect::Deny,
+                    pats(&["fs:write"]),
+                    pats(&["fs:/home/me/notes.txt"]),
+                    pats(&[]),
+                )],
+            }],
+        };
+
+        let request = req("session:abc", "fs:read", "fs:/home/me/notes.txt");
+
+        assert_eq!(evaluate(&request, &scope), Decision::Allow);
     }
 }
