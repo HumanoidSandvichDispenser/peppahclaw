@@ -15,7 +15,7 @@ impl Name {
     }
 }
 
-pub trait NameType { }
+pub trait NameType {}
 
 macro_rules! define_name_type {
     ($name:ident) => {
@@ -32,7 +32,7 @@ macro_rules! define_name_type {
             }
         }
 
-        impl NameType for $name { }
+        impl NameType for $name {}
     };
 }
 
@@ -42,24 +42,45 @@ define_name_type!(Principal);
 
 /// A pattern that can be used to match against a name type.
 pub struct Pattern<T: NameType> {
+    kind: String,
     matcher: GlobMatcher,
     _pattern_type: PhantomData<T>,
 }
 
 impl<T: NameType> Pattern<T> {
-    pub fn new(pattern: impl AsRef<str>) -> Result<Self, globset::Error> {
-        let glob = GlobBuilder::new(pattern.as_ref()).build()?;
+    pub fn new(pattern: impl AsRef<str>) -> Result<Self, PatternError> {
+        // split out the first delimiter, the rest is accepted as pattern
+        // right now, all name types only have one kind followed by colon + rest of name
+        let (kind, pattern) = pattern
+            .as_ref()
+            .split_once(':')
+            .ok_or(PatternError::InvalidKind)?;
+
+        let glob = GlobBuilder::new(pattern.as_ref())
+            .literal_separator(true)
+            .build()
+            .map_err(PatternError::InvalidPattern)?;
         let matcher = glob.compile_matcher();
 
         Ok(Self {
+            kind: kind.to_owned(),
             matcher,
             _pattern_type: PhantomData,
         })
     }
 
     pub fn is_match(&self, value: &str) -> bool {
-        self.matcher.is_match(value)
+        match value.split_once(':') {
+            Some((kind, name)) => kind == self.kind && self.matcher.is_match(name),
+            _ => false,
+        }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PatternError {
+    InvalidPattern(globset::Error),
+    InvalidKind,
 }
 
 #[cfg(test)]
@@ -79,10 +100,40 @@ mod tests {
     }
 
     #[test]
-    fn globstar_matches() {
-        let pattern = Pattern::<Resource>::new("*").unwrap();
-        assert!(pattern.is_match("file1"));
-        assert!(pattern.is_match("file2"));
-        assert!(pattern.is_match("otherfile"));
+    fn a_star_stays_within_one_path_segment() {
+        let p = Pattern::<Resource>::new("fs:/home/me/*").unwrap();
+        assert!(p.is_match("fs:/home/me/notes.txt"));
+        assert!(!p.is_match("fs:/home/me/site/index.html"));
+    }
+
+    #[test]
+    fn a_double_star_reaches_any_depth() {
+        let p = Pattern::<Resource>::new("fs:/home/me/**").unwrap();
+        assert!(p.is_match("fs:/home/me/site/src/index.html"));
+    }
+
+    #[test]
+    fn a_double_star_does_not_reach_outside_its_directory() {
+        let p = Pattern::<Resource>::new("fs:/home/me/**").unwrap();
+        assert!(!p.is_match("fs:/home/meow/notes.txt"));
+        assert!(!p.is_match("fs:/etc/passwd"));
+    }
+
+    #[test]
+    fn a_pattern_never_matches_a_value_of_another_kind() {
+        let p = Pattern::<Resource>::new("fs:**").unwrap();
+        assert!(!p.is_match("net:example.com:443"));
+    }
+
+    #[test]
+    fn kinds_are_matched_literally() {
+        assert!(Pattern::<Resource>::new("ab:**").unwrap().is_match("ab::de"));
+        assert!(!Pattern::<Resource>::new("**:**").unwrap().is_match("ab::de"));
+    }
+
+    #[test]
+    fn a_pattern_with_no_kind_is_refused() {
+        assert!(Pattern::<Action>::new("read").is_err());
+        assert!(Pattern::<Resource>::new("/home/me/**").is_err());
     }
 }

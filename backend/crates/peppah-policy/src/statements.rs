@@ -1,64 +1,71 @@
-use std::marker::PhantomData;
+use crate::patterns::{self, Action, Pattern, Principal, Resource};
 
-use globset::{GlobBuilder, GlobMatcher};
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Name(String);
-
-impl Name {
-    pub fn new(name: impl Into<String>) -> Self {
-        Self(name.into())
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
+pub enum Effect {
+    Allow,
+    Deny,
 }
 
-pub trait NameType { }
+pub struct Statement {
+    pub effect: Effect,
+    pub actions: Vec<Pattern<Action>>,
+    pub resources: Vec<Pattern<Resource>>,
+    pub principals: Vec<Pattern<Principal>>,
+    // TODO: conditions
+}
 
-macro_rules! define_name_type {
-    ($name:ident) => {
-        #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-        pub struct $name(Name);
-
-        impl $name {
-            pub fn new(name: impl Into<String>) -> Self {
-                Self(Name::new(name))
-            }
-
-            pub fn as_str(&self) -> &str {
-                self.0.as_str()
-            }
+impl Statement {
+    pub fn new(
+        effect: Effect,
+        actions: Vec<Pattern<Action>>,
+        resources: Vec<Pattern<Resource>>,
+        principals: Vec<Pattern<Principal>>,
+    ) -> Self {
+        Self {
+            effect,
+            actions,
+            resources,
+            principals,
         }
-
-        impl NameType for $name { }
-    };
-}
-
-define_name_type!(Action);
-define_name_type!(Resource);
-define_name_type!(Principal);
-
-/// A pattern that can be used to match against a name type.
-pub struct Pattern<T: NameType> {
-    matcher: GlobMatcher,
-    _pattern_type: PhantomData<T>,
-}
-
-impl<T: NameType> Pattern<T> {
-    pub fn new(pattern: impl AsRef<str>) -> Result<Self, globset::Error> {
-        let glob = GlobBuilder::new(pattern.as_ref()).build()?;
-        let matcher = glob.compile_matcher();
-
-        Ok(Self {
-            matcher,
-            _pattern_type: PhantomData,
-        })
     }
 
-    pub fn is_match(&self, value: &str) -> bool {
-        self.matcher.is_match(value)
+    /// Returns true if the statement matches the given request.
+    pub fn matches(&self, request: &Request) -> bool {
+        let action_matches = self
+            .actions
+            .iter()
+            .any(|pattern| pattern.is_match(request.action.as_str()));
+
+        let resource_matches = self
+            .resources
+            .iter()
+            .any(|pattern| pattern.is_match(request.resource.as_str()));
+
+        let principal_matches = self.principals.is_empty()
+            || self
+                .principals
+                .iter()
+                .any(|pattern| pattern.is_match(request.principal.as_str()));
+
+        let conditions_match = true;
+
+        action_matches && resource_matches && principal_matches && conditions_match
+    }
+}
+
+pub struct Request {
+    pub principal: patterns::Principal,
+    pub action: patterns::Action,
+    pub resource: patterns::Resource,
+    // TODO: context/facts for conditions
+}
+
+impl Request {
+    pub fn new(principal: Principal, action: Action, resource: Resource) -> Self {
+        Self {
+            principal,
+            action,
+            resource,
+        }
     }
 }
 
@@ -66,23 +73,67 @@ impl<T: NameType> Pattern<T> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn matches_pattern() {
-        let pattern = Pattern::<Action>::new("read:*").unwrap();
-        assert!(pattern.is_match("read:file1"));
+    fn pats<T: patterns::NameType>(globs: &[&str]) -> Vec<Pattern<T>> {
+        globs.iter().map(|g| Pattern::new(g).unwrap()).collect()
+    }
+
+    fn allow(actions: &[&str], resources: &[&str], principals: &[&str]) -> Statement {
+        Statement::new(Effect::Allow, pats(actions), pats(resources), pats(principals))
+    }
+
+    fn req(principal: &str, action: &str, resource: &str) -> Request {
+        Request::new(
+            Principal::new(principal),
+            Action::new(action),
+            Resource::new(resource),
+        )
     }
 
     #[test]
-    fn does_not_match_pattern() {
-        let pattern = Pattern::<Action>::new("read:*").unwrap();
-        assert!(!pattern.is_match("write:file1"));
+    fn a_statement_matches_when_its_action_resource_and_principal_all_match() {
+        let s = allow(&["fs:read"], &["fs:/home/me/notes.txt"], &["session:abc"]);
+        assert!(s.matches(&req("session:abc", "fs:read", "fs:/home/me/notes.txt")));
     }
 
     #[test]
-    fn globstar_matches() {
-        let pattern = Pattern::<Resource>::new("*").unwrap();
-        assert!(pattern.is_match("file1"));
-        assert!(pattern.is_match("file2"));
-        assert!(pattern.is_match("otherfile"));
+    fn a_statement_does_not_match_another_action() {
+        let s = allow(&["fs:read"], &["fs:/home/me/notes.txt"], &[]);
+        assert!(!s.matches(&req("session:abc", "fs:write", "fs:/home/me/notes.txt")));
+    }
+
+    #[test]
+    fn a_statement_does_not_match_another_resource() {
+        let s = allow(&["fs:read"], &["fs:/home/me/notes.txt"], &[]);
+        assert!(!s.matches(&req("session:abc", "fs:read", "fs:/home/me/other.txt")));
+    }
+
+    #[test]
+    fn a_statement_does_not_match_another_principal() {
+        let s = allow(&["fs:read"], &["fs:/home/me/notes.txt"], &["session:abc"]);
+        assert!(!s.matches(&req("session:xyz", "fs:read", "fs:/home/me/notes.txt")));
+    }
+
+    #[test]
+    fn a_statement_with_no_principals_matches_anyone() {
+        let s = allow(&["fs:read"], &["fs:/home/me/notes.txt"], &[]);
+        assert!(s.matches(&req("plugin:git@host", "fs:read", "fs:/home/me/notes.txt")));
+    }
+
+    #[test]
+    fn a_statement_with_no_actions_matches_nothing() {
+        let s = allow(&[], &["fs:/home/me/notes.txt"], &[]);
+        assert!(!s.matches(&req("session:abc", "fs:read", "fs:/home/me/notes.txt")));
+    }
+
+    #[test]
+    fn a_statement_with_no_resources_matches_nothing() {
+        let s = allow(&["fs:read"], &[], &[]);
+        assert!(!s.matches(&req("session:abc", "fs:read", "fs:/home/me/notes.txt")));
+    }
+
+    #[test]
+    fn any_one_of_a_fields_patterns_is_enough() {
+        let s = allow(&["fs:write", "fs:read"], &["fs:/etc/**", "fs:/home/me/**"], &[]);
+        assert!(s.matches(&req("session:abc", "fs:read", "fs:/home/me/notes.txt")));
     }
 }
