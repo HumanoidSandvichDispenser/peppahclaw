@@ -1,6 +1,6 @@
 use crate::patterns::{self, Action, Pattern, Principal, Resource};
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
     Allow,
     Deny,
@@ -16,6 +16,7 @@ pub enum Decision {
     },
 }
 
+#[derive(Clone)]
 pub struct Statement {
     pub effect: Effect,
     pub actions: Vec<Pattern<Action>>,
@@ -80,6 +81,7 @@ impl Request {
     }
 }
 
+#[derive(Clone)]
 pub struct Boundary {
     pub at: String,
     pub statements: Vec<Statement>,

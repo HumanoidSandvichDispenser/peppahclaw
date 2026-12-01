@@ -41,6 +41,7 @@ define_name_type!(Resource);
 define_name_type!(Principal);
 
 /// A pattern that can be used to match against a name type.
+#[derive(Clone)]
 pub struct Pattern<T: NameType> {
     kind: String,
     matcher: GlobMatcher,
