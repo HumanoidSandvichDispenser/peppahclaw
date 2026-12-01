@@ -8,9 +8,13 @@ pub struct Message {
     pub role: MessageRole,
 }
 
+/// The role of a message.
 pub enum MessageRole {
+    /// The message was sent by the user.
     User,
+    /// The message was sent by the assistant.
     Assistant,
+    /// The message was sent by the system.
     System,
 }
 
