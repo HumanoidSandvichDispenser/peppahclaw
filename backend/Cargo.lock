@@ -828,6 +828,7 @@ dependencies = [
 name = "peppah-chat"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "jiff",
  "peppah-policy",
  "tokio",
