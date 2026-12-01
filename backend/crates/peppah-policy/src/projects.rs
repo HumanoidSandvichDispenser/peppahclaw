@@ -41,6 +41,8 @@ impl ProjectPolicy {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
     use super::*;
     use crate::patterns::{Action, Pattern, Principal, Resource};
     use crate::statements::{Boundary, Effect, Request};
@@ -53,6 +55,7 @@ mod tests {
             vec![Pattern::new(format!("test:{tag}")).unwrap()],
             vec![Pattern::new("res:**").unwrap()],
             vec![],
+            HashMap::new(),
         )
     }
 
@@ -62,7 +65,9 @@ mod tests {
             Principal::new("session:abc"),
             Action::new(format!("test:{tag}")),
             Resource::new("res:thing"),
+            HashMap::new(),
         );
+
         statements.iter().any(|s| s.matches(&request))
     }
 
