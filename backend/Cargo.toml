@@ -21,6 +21,7 @@ aide = { version = "0.15.1", features = ["axum", "axum-json", "axum-ws", "macros
 anyhow = "1.0.105"
 axum = { version = "0.8.9", features = ["ws", "macros"] }
 globset = "0.4.22"
+jiff = { version = "1.0.3", features = ["serde"] }
 mlua = { version = "0.12.3", features = ["luau", "async", "send", "serialize"] }
 # aide 0.15 builds on schemars 0.9.
 schemars = "0.9"

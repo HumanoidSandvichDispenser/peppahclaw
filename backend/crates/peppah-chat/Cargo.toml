@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+jiff.workspace = true
 peppah-policy.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "macros"] }
 tracing.workspace = true
