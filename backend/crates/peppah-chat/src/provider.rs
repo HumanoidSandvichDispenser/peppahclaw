@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use crate::message::Message;
+use crate::message::{Message, MessageRole};
 use futures::{StreamExt, stream::BoxStream};
 
 pub enum Delta {
@@ -37,8 +37,7 @@ impl Provider for MockProvider {
             return futures::stream::once(async { Err(ProviderError::InvalidHistory) }).boxed();
         }
 
-        // stubbed
-        let is_user_message = |_: &Message| true;
+        let is_user_message = |m: &Message| matches!(m.role, MessageRole::User);
 
         // get last assistant message
         let start = history
@@ -57,17 +56,76 @@ impl Provider for MockProvider {
         let delay = self.char_delay;
 
         let chars = response_text.chars().collect::<Vec<_>>();
-        let char_stream = futures::stream::iter(chars)
-            .then(move |c| async move {
-                tokio::time::sleep(delay).await;
-                Ok(Delta::Text(c.to_string()))
-            });
-
-        let done = Message::new(response_text.clone());
-        let done_stream = futures::stream::once(async move {
-            Ok(Delta::Done(done))
+        let char_stream = futures::stream::iter(chars).then(move |c| async move {
+            tokio::time::sleep(delay).await;
+            Ok(Delta::Text(c.to_string()))
         });
 
+        let done = Message::new(response_text.clone(), MessageRole::Assistant);
+        let done_stream = futures::stream::once(async move { Ok(Delta::Done(done)) });
+
         char_stream.chain(done_stream).boxed()
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use futures::StreamExt;
+
+    #[tokio::test]
+    async fn complete_should_stream_text() {
+        let provider = MockProvider {
+            char_delay: Duration::from_millis(0),
+        };
+
+        let history = vec![
+            Message::new("Hello", MessageRole::User),
+            Message::new("Hi there!", MessageRole::Assistant),
+            Message::new("How are you?", MessageRole::User),
+        ];
+
+        let mut stream = provider.complete(&history);
+
+        let mut result_text = String::new();
+        let mut done_text = String::new();
+        while let Some(result) = stream.next().await {
+            match result {
+                Ok(Delta::Text(text)) => result_text.push_str(&text),
+                Ok(Delta::Done(msg)) => done_text = msg.content,
+                Err(_) => panic!("Unexpected error"),
+            }
+        }
+
+        assert_eq!(result_text, done_text);
+    }
+
+    #[tokio::test]
+    async fn complete_should_return_entire_message_on_done() {
+        let provider = MockProvider {
+            char_delay: Duration::from_millis(0),
+        };
+
+        let history = vec![
+            Message::new("Hello", MessageRole::User),
+            Message::new("Hi there!", MessageRole::Assistant),
+            Message::new("How are you?", MessageRole::User),
+        ];
+
+        let mut stream = provider.complete(&history);
+
+        let mut result_text = String::new();
+        while let Some(result) = stream.next().await {
+            match result {
+                Ok(Delta::Text(text)) => result_text.push_str(&text),
+                Ok(Delta::Done(message)) => {
+                    assert_eq!(message.content, result_text);
+                    assert!(matches!(message.role, MessageRole::Assistant));
+                }
+                Err(_) => panic!("Unexpected error"),
+            }
+        }
+
+        assert_eq!(result_text, "How are you?");
     }
 }
