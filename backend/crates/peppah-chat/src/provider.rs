@@ -3,8 +3,11 @@ use std::time::Duration;
 use crate::message::{Message, MessageRole};
 use futures::{StreamExt, stream::BoxStream};
 
+/// A delta that can be streamed from a provider.
 pub enum Delta {
+    /// A chunk of text that is part of the response.
     Text(String),
+    /// The final message that completes the response.
     Done(Message),
 }
 
