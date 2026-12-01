@@ -12,3 +12,23 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+[workspace.dependencies]
+peppah-chat = { path = "crates/peppah-chat" }
+peppah-policy = { path = "crates/peppah-policy" }
+
+aide = { version = "0.15.1", features = ["axum", "axum-json", "axum-ws", "macros"] }
+anyhow = "1.0.105"
+axum = { version = "0.8.9", features = ["ws", "macros"] }
+globset = "0.4.22"
+mlua = { version = "0.12.3", features = ["luau", "async", "send", "serialize"] }
+# aide 0.15 builds on schemars 0.9.
+schemars = "0.9"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+thiserror = "2.0.21"
+tokio = "1.54.1"
+tokio-util = "0.7.20"
+tower-http = { version = "0.7.1", features = ["trace", "cors", "fs"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }

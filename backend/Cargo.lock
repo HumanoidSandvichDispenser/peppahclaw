@@ -773,6 +773,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "peppah-chat"
+version = "0.1.0"
+dependencies = [
+ "peppah-policy",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "peppah-policy"
 version = "0.1.0"
 dependencies = [

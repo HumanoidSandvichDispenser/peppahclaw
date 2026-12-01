@@ -1,0 +1,9 @@
+[package]
+name = "peppah-chat"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+peppah-policy.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "macros"] }
+tracing.workspace = true
