@@ -189,11 +189,10 @@ pub fn evaluate(request: &Request, scope: &Scope) -> Decision {
         // explicit deny takes precedence over allow
         Decision::Deny { is_implicit: false }
     } else if scope.boundaries.iter().any(|b| {
-        b.statements
+        !b.statements
             .iter()
-            .any(|s| s.matches(request) && s.effect == Effect::Deny)
+            .any(|s| s.matches(request) && s.effect == Effect::Allow)
     }) {
-        // explicit deny in a boundary takes precedence over allow
         Decision::Deny { is_implicit: false }
     } else if scope
         .allows
@@ -354,30 +353,25 @@ mod tests {
         );
     }
 
-    #[test]
-    fn evaluate_returns_explicit_deny_if_boundary_deny_matches() {
-        let scope = Scope {
+    fn bounded(allows: Vec<Statement>, ceiling: Vec<Statement>) -> Scope {
+        Scope {
             denies: vec![],
-            allows: vec![Statement::new(
-                Effect::Allow,
-                pats(&["fs:read"]),
-                pats(&["fs:/home/me/notes.txt"]),
-                pats(&[]),
-                HashMap::new(),
-            )],
+            allows,
             boundaries: vec![Boundary {
                 at: "somewhere".to_string(),
-                statements: vec![Statement::new(
-                    Effect::Deny,
-                    pats(&["fs:read"]),
-                    pats(&["fs:/home/me/notes.txt"]),
-                    pats(&[]),
-                    HashMap::new(),
-                )],
+                statements: ceiling,
             }],
-        };
+        }
+    }
 
-        let request = req("session:abc", "fs:read", "fs:/home/me/notes.txt");
+    #[test]
+    fn evaluate_returns_explicit_deny_if_a_boundary_does_not_allow_it() {
+        let scope = bounded(
+            vec![allow(&["fs:read", "fs:write"], &["fs:/home/me/**"], &[])],
+            vec![allow(&["fs:read"], &["fs:/home/me/**"], &[])],
+        );
+
+        let request = req("session:abc", "fs:write", "fs:/home/me/notes.txt");
 
         assert_eq!(
             evaluate(&request, &scope),
@@ -386,31 +380,46 @@ mod tests {
     }
 
     #[test]
-    fn evaluate_returns_implicit_deny_if_boundary_deny_does_not_match() {
-        let scope = Scope {
-            denies: vec![],
-            allows: vec![Statement::new(
-                Effect::Allow,
-                pats(&["fs:read"]),
-                pats(&["fs:/home/me/notes.txt"]),
-                pats(&[]),
-                HashMap::new(),
-            )],
-            boundaries: vec![Boundary {
-                at: "somewhere".to_string(),
-                statements: vec![Statement::new(
-                    Effect::Deny,
-                    pats(&["fs:write"]),
-                    pats(&["fs:/home/me/notes.txt"]),
-                    pats(&[]),
-                    HashMap::new(),
-                )],
-            }],
-        };
+    fn evaluate_returns_allow_if_a_boundary_and_an_allow_both_allow_it() {
+        let scope = bounded(
+            vec![allow(&["fs:read"], &["fs:/home/me/notes.txt"], &[])],
+            vec![allow(&["fs:read"], &["fs:/home/me/**"], &[])],
+        );
 
         let request = req("session:abc", "fs:read", "fs:/home/me/notes.txt");
 
         assert_eq!(evaluate(&request, &scope), Decision::Allow);
+    }
+
+    #[test]
+    fn evaluate_returns_implicit_deny_if_a_boundary_allows_it_but_no_allow_does() {
+        let scope = bounded(vec![], vec![allow(&["fs:read"], &["fs:/home/me/**"], &[])]);
+
+        let request = req("session:abc", "fs:read", "fs:/home/me/notes.txt");
+
+        assert_eq!(
+            evaluate(&request, &scope),
+            Decision::Deny { is_implicit: true }
+        );
+    }
+
+    #[test]
+    fn evaluate_returns_explicit_deny_if_any_one_of_several_boundaries_does_not_allow_it() {
+        let mut scope = bounded(
+            vec![allow(&["fs:read"], &["fs:/home/me/notes.txt"], &[])],
+            vec![allow(&["fs:read"], &["fs:/home/**"], &[])],
+        );
+        scope.boundaries.push(Boundary {
+            at: "below".to_string(),
+            statements: vec![allow(&["fs:read"], &["fs:/srv/**"], &[])],
+        });
+
+        let request = req("session:abc", "fs:read", "fs:/home/me/notes.txt");
+
+        assert_eq!(
+            evaluate(&request, &scope),
+            Decision::Deny { is_implicit: false }
+        );
     }
 
     #[test]
@@ -474,20 +483,31 @@ mod tests {
     }
 
     fn at_least(min: i64) -> Condition {
-        Condition::AtLeast { key: "level".to_string(), min }
+        Condition::AtLeast {
+            key: "level".to_string(),
+            min,
+        }
     }
 
     fn at_most(max: i64) -> Condition {
-        Condition::AtMost { key: "level".to_string(), max }
+        Condition::AtMost {
+            key: "level".to_string(),
+            max,
+        }
     }
 
     fn equals(value: Value) -> Condition {
-        Condition::Equals { key: "level".to_string(), value }
+        Condition::Equals {
+            key: "level".to_string(),
+            value,
+        }
     }
 
     #[test]
     fn equals_is_satisfied_by_the_same_value() {
-        assert!(equals(Value::Str("home".to_string())).is_satisfied_by(&Value::Str("home".to_string())));
+        assert!(
+            equals(Value::Str("home".to_string())).is_satisfied_by(&Value::Str("home".to_string()))
+        );
     }
 
     #[test]
@@ -530,43 +550,63 @@ mod tests {
 
     #[test]
     fn any_is_satisfied_when_one_of_its_conditions_is() {
-        let any = Condition::Any { key: "level".to_string(), conditions: vec![equals(Value::Int(0)), at_least(5)] };
+        let any = Condition::Any {
+            key: "level".to_string(),
+            conditions: vec![equals(Value::Int(0)), at_least(5)],
+        };
         assert!(any.is_satisfied_by(&Value::Int(7)));
     }
 
     #[test]
     fn any_is_not_satisfied_when_none_of_its_conditions_are() {
-        let any = Condition::Any { key: "level".to_string(), conditions: vec![equals(Value::Int(0)), at_least(5)] };
+        let any = Condition::Any {
+            key: "level".to_string(),
+            conditions: vec![equals(Value::Int(0)), at_least(5)],
+        };
         assert!(!any.is_satisfied_by(&Value::Int(3)));
     }
 
     #[test]
     fn any_with_no_conditions_is_never_satisfied() {
-        let any = Condition::Any { key: "level".to_string(), conditions: vec![] };
+        let any = Condition::Any {
+            key: "level".to_string(),
+            conditions: vec![],
+        };
         assert!(!any.is_satisfied_by(&Value::Int(3)));
     }
 
     #[test]
     fn all_is_satisfied_when_every_one_of_its_conditions_is() {
-        let all = Condition::All { key: "level".to_string(), conditions: vec![at_least(2), at_most(4)] };
+        let all = Condition::All {
+            key: "level".to_string(),
+            conditions: vec![at_least(2), at_most(4)],
+        };
         assert!(all.is_satisfied_by(&Value::Int(3)));
     }
 
     #[test]
     fn all_is_not_satisfied_when_one_of_its_conditions_is_not() {
-        let all = Condition::All { key: "level".to_string(), conditions: vec![at_least(2), at_most(4)] };
+        let all = Condition::All {
+            key: "level".to_string(),
+            conditions: vec![at_least(2), at_most(4)],
+        };
         assert!(!all.is_satisfied_by(&Value::Int(5)));
     }
 
     #[test]
     fn all_with_no_conditions_is_always_satisfied() {
-        let all = Condition::All { key: "level".to_string(), conditions: vec![] };
+        let all = Condition::All {
+            key: "level".to_string(),
+            conditions: vec![],
+        };
         assert!(all.is_satisfied_by(&Value::Int(3)));
     }
 
     #[test]
     fn not_is_satisfied_when_its_condition_is_not() {
-        let not = Condition::Not { condition: Box::new(at_least(2)) };
+        let not = Condition::Not {
+            condition: Box::new(at_least(2)),
+        };
         assert!(not.is_satisfied_by(&Value::Int(1)));
         assert!(!not.is_satisfied_by(&Value::Int(2)));
     }
