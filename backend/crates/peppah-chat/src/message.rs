@@ -50,30 +50,20 @@ impl Node {
     }
 
     /// Sets the timestamp of the node.
+    ///
+    /// ```
+    /// use peppah_chat::message::{Message, MessageRole, Node};
+    ///
+    /// let new_timestamp =
+    ///   jiff::Timestamp::from_second(1234).expect("arbitrary i64 should be valid timestamp");
+    ///
+    /// let node = Node::new(1, None, Message::new("", MessageRole::User))
+    ///   .with_timestamp(new_timestamp);
+    ///
+    /// assert_eq!(node.timestamp, new_timestamp);
+    /// ```
     pub fn with_timestamp(mut self, timestamp: jiff::Timestamp) -> Self {
         self.timestamp = timestamp;
         self
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn new_sets_message() {
-        let node = Node::new(1, None, Message::new("Hello, world!", MessageRole::User));
-
-        assert_eq!(node.message.content, "Hello, world!");
-    }
-
-    #[test]
-    fn with_timestamp_sets_timestamp() {
-        let new_timestamp =
-            jiff::Timestamp::from_second(1234).expect("arbitrary i64 should be valid timestamp");
-        let node =
-            Node::new(1, None, Message::new("", MessageRole::User)).with_timestamp(new_timestamp);
-
-        assert_eq!(node.timestamp, new_timestamp);
     }
 }
